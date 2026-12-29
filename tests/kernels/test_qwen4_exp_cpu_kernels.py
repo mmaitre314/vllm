@@ -990,6 +990,47 @@ def test_qsa_select_paged_blocks_cpu_parity(indexer_dtype: torch.dtype) -> None:
 
 
 @requires_amx_qsa
+@pytest.mark.parametrize(
+    "indexer_dtype",
+    [torch.bfloat16, torch.float8_e4m3fn],
+    ids=["bf16", "fp8"],
+)
+def test_paged_mqa_logits_cpu_prefill_rows_share_pages(
+    indexer_dtype: torch.dtype,
+) -> None:
+    """Prefill rows of two requests with a common first page match a dense
+    matmul, for every number of visible blocks."""
+    torch.manual_seed(13)
+    page_size, num_heads, head_dim = 72, 4, 128
+    page_table = torch.tensor([[2, 0, 4], [2, 3, 1]], dtype=torch.int32)
+    max_blocks = page_table.shape[1] * page_size
+    visible = (torch.arange(4 * max_blocks, dtype=torch.int32) + 1) // 4
+    token_to_req = torch.arange(2, dtype=torch.int32).repeat_interleave(len(visible))
+    k_cache = torch.randn(5, page_size * head_dim).to(indexer_dtype)
+    q = torch.randn(len(token_to_req), num_heads, head_dim).to(indexer_dtype)
+
+    logits = cpu_ops.paged_mqa_logits_cpu(
+        q,
+        k_cache,
+        None,
+        visible.repeat(2),
+        page_table,
+        page_size,
+        max_blocks,
+        has_k_scale=False,
+        score_scale=1.0 / math.sqrt(head_dim),
+        token_to_req=token_to_req,
+    )
+
+    seen = torch.arange(max_blocks) < visible.unsqueeze(1)
+    for req, pages in enumerate(page_table.long()):
+        rows = token_to_req == req
+        keys = k_cache.float()[pages].view(-1, head_dim)
+        expected = (q[rows].float() @ keys.T).relu().sum(1) / math.sqrt(head_dim)
+        torch.testing.assert_close(logits[rows][seen], expected[seen])
+
+
+@requires_amx_qsa
 @pytest.mark.parametrize("group_size", [8, 12], ids=["qwen4_g8", "qwen38_g12"])
 @pytest.mark.parametrize("seq_len", [64, 2049], ids=lambda n: f"seq{n}")
 def test_qsa_sparse_attention_cpu_amx_parity(group_size: int, seq_len: int) -> None:
