@@ -1175,8 +1175,8 @@ def _paged_mqa_logits_page_layout(
 
 
 @pytest.mark.parametrize("block_size", [64, 256])
-def test_paged_mqa_logits_cpu_matches_eager(block_size: int):
-    num_heads = 4
+@pytest.mark.parametrize("num_heads", [4, 64])
+def test_paged_mqa_logits_cpu_matches_eager(block_size: int, num_heads: int):
     seq_lens = [1, block_size + 7, 3 * block_size]
     n_pages, buf_width = _paged_mqa_logits_page_layout(block_size, seq_lens)
     pages = torch.zeros((n_pages, buf_width), dtype=torch.uint8)
